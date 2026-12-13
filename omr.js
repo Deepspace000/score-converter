@@ -417,6 +417,7 @@ function analyzeBitmap(imgData, opts){
   const lineNear = new Uint8Array(H);
   for (const st of staves) for (let li = 0; li < st.lines.length; li++) { const yc = Math.round(st.lines[li]), r2 = Math.ceil((st.lt[li] || LT) / 2) + 2; for (let y = yc - r2; y <= yc + r2; y++) if (y >= 0 && y < H) lineNear[y] = 1; }
   for (const ly of ledgerYs) for (let y = ly - LT - 2; y <= ly + LT + 2; y++) if (y >= 0 && y < H) lineNear[y] = 1;
+  const splitHoles = [];
   const visited2 = new Uint8Array(N);
   const wall = q => bin[q] || filled[q];
   for (const [ya, yb] of ranges) {
@@ -437,17 +438,43 @@ function analyzeBitmap(imgData, opts){
         if (py < yb) { const q = p + W; if (!wall(q) && !visited2[q]) { visited2[q] = 1; stack[sp++] = q; } }
       }
       const w = maxx - minx + 1, h = maxy - miny + 1;
+      // A thick ledger can divide a slanted minim's hole into two tiny
+      // pockets, each too short to pass the normal roundness test.
+      if (opts.thickLedger && !edge && w>=0.17*U && w<=0.58*U && h>=0.1*U && h<=0.32*U && area>=0.018*U*U &&
+          (lineNear[miny-1] || lineNear[maxy+1])) {
+        const cx=(minx+maxx)/2,cy=(miny+maxy)/2;
+        for (let j=splitHoles.length-1;j>=0;j--) {
+          const a=splitHoles[j];
+          if (miny-a.miny>0.8*U) break;
+          if (cy-a.cy<0.28*U || cy-a.cy>0.61*U || a.cx-cx<0 || a.cx-cx>0.4*U) continue;
+          const y0=Math.round((cy+a.cy)/2), x0=Math.round((cx+a.cx)/2);
+          if (!ledgerYs.some(y=>Math.abs(y-y0)<=LT+1)) continue;
+          let stroke=false;
+          const r=Math.floor(0.8*U);
+          for (let y=y0-LT;y<=y0+LT && !stroke;y++) {
+            let x=x0-r;
+            while(x<=x0+r && bin[y*W+x]) x++;
+            if (x>x0+r) stroke=true;
+          }
+          if (!stroke) continue;
+          for (const q of [...pix,...a.pix]) filled[q]=holes[q]=1;
+          for (let y=a.maxy+1;y<miny;y++) for(let x=Math.min(a.minx,minx);x<=Math.max(a.maxx,maxx);x++)
+            filled[y*W+x]=holes[y*W+x]=1;
+          break;
+        }
+        splitHoles.push({cx,cy,minx,maxx,miny,maxy,pix});
+      }
       if (edge || area > lim || w > (opts.thickLedger ? 1.4 : 1.1) * U || h > 1.05 * U || w < 0.25 * U || h < 0.3 * U) { if (opts.debug) (analyzeBitmap.d6 = analyzeBitmap.d6 || []).push([minx, miny, maxx - minx + 1, maxy - miny + 1, area, 'size']); continue; }
       if (!(miny > 0 && lineNear[miny - 1]) && !(maxy < H - 1 && lineNear[maxy + 1])) { if (opts.debug) (analyzeBitmap.d6 = analyzeBitmap.d6 || []).push([minx, miny, maxx - minx + 1, maxy - miny + 1, area, 'noline']); continue; }
       // round on BOTH sides: the gap between a sharp and its note is round only on the note's side
       const lx = new Int32Array(h).fill(1e9), rx = new Int32Array(h).fill(-1);
       for (const q of pix) { const k = Math.floor(q / W) - miny, qx = q % W; if (qx < lx[k]) lx[k] = qx; if (qx > rx[k]) rx[k] = qx; }
       let mk = 0; for (let k = 0; k < h; k++) if (rx[k] - lx[k] > rx[mk] - lx[mk]) mk = k;
-      const k1 = Math.round(h * 0.15), k2 = Math.min(h - 1, Math.round(h * 0.85)), need = Math.max(1, 0.05 * U);
+      const k1 = Math.round(h * 0.15), k2 = Math.min(h - 1, Math.round(h * 0.85)), need = Math.max(1, Math.round(0.1 * U) / 2);
       // (a slanted oval curves in more at one end on each side, so add top and bottom together)
       const L1 = lx[k1] - lx[mk], L2 = lx[k2] - lx[mk], R1 = rx[mk] - rx[k1], R2 = rx[mk] - rx[k2];
       // (many fonts draw the hollow of a minim as a slanted slot: both its sides lean the same way, and it is narrower at its ends)
-      const wMid = rx[mk] - lx[mk] + 1, slot = lx[k1] - lx[k2] >= 2 * need && rx[k1] - rx[k2] >= 2 * need && rx[k1] - lx[k1] + 1 <= 0.8 * wMid && rx[k2] - lx[k2] + 1 <= 0.8 * wMid;
+      const wMid = rx[mk] - lx[mk] + 1, slot = lx[k1] - lx[k2] >= 2 * need && rx[k1] - rx[k2] >= 2 * need && rx[k1] - lx[k1] + 1 <= Math.round(0.8 * wMid) && rx[k2] - lx[k2] + 1 <= Math.round(0.8 * wMid);
       if (!slot && !(L1 + L2 >= 2 * need && R1 + R2 >= 2 * need)) { if (opts.debug) (analyzeBitmap.d6 = analyzeBitmap.d6 || []).push([minx, miny, maxx - minx + 1, maxy - miny + 1, area, 'round']); continue; }
       // and a notehead's hollow curves in about as much on one side as on the other (the gap beside a sharp has one straight side)
       if (!slot && Math.abs((L1 + L2) - (R1 + R2)) > Math.max(3, 0.35 * (L1 + L2 + R1 + R2))) { if (opts.debug) (analyzeBitmap.d6 = analyzeBitmap.d6 || []).push([minx, miny, maxx - minx + 1, maxy - miny + 1, area, 'even']); continue; }
@@ -617,6 +644,23 @@ function analyzeBitmap(imgData, opts){
     let st = null, bd = 1e9;
     for (const s of staves) { if (b.cy < s.top - UPB * U || b.cy > s.bot + DNB * U) continue; const dd = Math.abs(b.cy - (s.top + s.bot) / 2); if (dd < bd) { bd = dd; st = s; } }
     if (!st) { R(b, 'nostaff'); continue; }
+    // A high piano note can be closer to the singers above it. Only change
+    // staff when a complete set of ledger lines leads to the other staff.
+    if (opts.thickLedger && opts.ledger && bd > 4 * st.p && w >= .8*st.p && h >= .5*st.p) {
+      const connected = s => {
+        const step = Math.round(2 * (b.cy - s.top) / s.p);
+        if (step < STEP_LO || step > STEP_HI || step > -2 && step < 10) return false;
+        const end = step < 0 ? s.top : s.bot, dir = step < 0 ? -1 : 1;
+        for (let j=1; j<=Math.floor(Math.abs(step-(step<0?0:8))/2); j++)
+          if (!ledgerOk(b.cx, end+dir*j*s.p, s.p)) return false;
+        return true;
+      };
+      if (!connected(st)) {
+        const other = staves.find(s=>s!==st && b.cx>s.left && b.cx<s.right &&
+          Math.abs(b.cy-(s.top+s.bot)/2)<7.3*s.p && connected(s));
+        if (other) st=other;
+      }
+    }
     const p = st.p;
     if (b.cx < st.left + 3.2 * p || b.cx > st.right + 0.5 * p) { R(b, 'clefzone'); continue; }
     // a breve: two thick bars between side strokes (or an oval between double bars), about two spaces wide and hollow inside
@@ -1245,10 +1289,10 @@ function omrReadPage(imgData, again) {
             const col = new Uint16Array(w); for (const q of pix) col[q % cw - minx]++;
             let best = 0; for (let c = Math.round(0.3 * w); c <= Math.round(0.75 * w) && c < w; c++) if (col[c] > best) best = col[c];
             if (best >= 0.72 * h) type = 'treble';
-          } else if (h >= 2.0 * p && h <= 3.6 * p && w >= 1.4 * p && w <= 2.9 * p && Math.abs(Y0 - st.top) <= 0.5 * p && area >= 0.28 * w * h && area <= 0.8 * w * h) {
+          } else if (h >= 2.0 * p && h <= 3.6 * p && w >= 1.4 * p && w <= 2.9 * p && Math.abs(Y0 - st.top) <= 0.5 * p && area >= 0.24 * w * h && area <= 0.8 * w * h) {
             // an F clef: two dots after it, in the top two spaces
             // (the dots may count as part of the shape, so look from just inside its right edge; not as far as a bar line after it)
-            const need = 0.05 * p * p, xs = X1 - 0.4 * p, xe = Math.min(X1 + 0.75 * p, st.right - 0.4 * p);
+            const need = 0.05 * p * p, xs = X1 + 0.05 * p, xe = Math.min(X1 + 0.85 * p, st.right - 0.4 * p);
             if (inkIn(xs, xe, st.top + 0.2 * p, st.top + 0.8 * p) >= need && inkIn(xs, xe, st.top + 1.2 * p, st.top + 1.8 * p) >= need &&
                 inkIn(xs, xe, st.top + 0.88 * p, st.top + 1.12 * p) < 0.5 * need && inkIn(xs, xe, st.top + 2.2 * p, st.bot + 0.3 * p) < need) type = 'bass';
           }
@@ -1723,7 +1767,8 @@ function omrSettle(pages, clef) {
     // (only real words count: some PDFs print the music itself as characters of a music font)
     const pg = s._page, words = pg && pg.texts ? pg.texts.filter(t => /[A-Za-zÀ-ɏ]{2,}/.test(t.str)) : [];
     if (!words.length) return { title: null, by: null };
-    const top = pg.staves.find(x => x.sys === s.sys) || s, i = pg.staves.indexOf(top), above = i > 0 ? pg.staves[i - 1].bot + 2 * s.p : 0;
+    const rows = pg.systemStaves || pg.staves;
+    const top = rows.find(x => x.sys === s.sys) || s, i = rows.indexOf(top), above = i > 0 ? rows[i - 1].bot + 2 * s.p : 0;
     const sizes = words.map(t => t.size).sort((a, b) => a - b), med = sizes[sizes.length >> 1];
     const c = words.filter(t => t.y < top.top - 1.5 * s.p && t.y > above && t.size >= 1.25 * med).sort((a, b) => b.size - a.size)[0];
     if (!c) return { title: null, by: null };
@@ -1743,6 +1788,11 @@ function omrSettle(pages, clef) {
 // Turns one page's elements into score items. clef: 'alto' etc. fifths: null to use the key signature worked out for each
 // piece (omrSettle). barT: ticks in a bar, for rests that last several bars when no time signature was read.
 // The first note of each piece carries sec: {k, ts} so that the score can show the new key and time signature.
+// Positions in the deskewed page, one point for each printed head.
+function omrPositions(e) {
+  return (e.notes||[e]).filter(h=>Number.isFinite(h.x)&&Number.isFinite(h.y))
+    .map(h=>[Math.round(h.x),Math.round(h.y)]).sort((a,b)=>a[1]-b[1]);
+}
 function omrItems(page, clef, fifthsOverride, barT) {
   const items = [];
   let tied = null;                                   // the item a tie is still holding on to, even across lines
@@ -1765,12 +1815,13 @@ function omrItems(page, clef, fifthsOverride, barT) {
         barMark = { at: page.no + '.' + st.sys, x: e.bar > 0 && st.barX[e.bar - 1] != null ? st.barX[e.bar - 1] / st.p : 0 };
       }
       const vol = (st.voltas || []).find(v => e.x >= v.x0 && e.x <= v.x1);
-      if (e.kind === 'rest') { const r = { m: null, d: e.multi ? e.multi * (bt || 64) : e.d }; if (openRep) { r.rs = true; openRep = false; } if (vol) r.v = vol.n; if (barMark) { r.bar = barMark.at; r.bx = +barMark.x.toFixed(2); barMark = null; } items.push(r); tied = null; continue; }
+      if (e.kind === 'rest') { const r = { ink:omrPositions(e),m: null, d: e.multi ? e.multi * (bt || 64) : e.d }; if (openRep) { r.rs = true; openRep = false; } if (vol) r.v = vol.n; if (barMark) { r.bar = barMark.at; r.bx = +barMark.x.toFixed(2); barMark = null; } items.push(r); tied = null; continue; }
       const dia = topDia - e.step, letter = OMR_LET[((dia % 7) + 7) % 7], oct = Math.floor(dia / 7);
-      if (tied && tied.dia === dia) { tied.item.d += Math.round(e.d); if (!e.tie) tied = null; continue; }   // a tied note just lengthens the first one
+      const continuation = tied && tied.dia === dia;
       let off = keyOff[letter];
       if (e.accOff != null) { off = e.accOff; carry[dia] = off; } else if (carry[dia] != null) off = carry[dia];
-      const item = { m: 12 * (oct + 1) + OMR_BASE[letter] + off, d: Math.round(e.d) };
+      const item = { ink:omrPositions(e),m: continuation ? tied.item.m : 12 * (oct + 1) + OMR_BASE[letter] + off, d: Math.round(e.d) };
+      if(continuation)tied.item.tn=[item.m];
       if (openRep) { item.rs = true; openRep = false; }
       if (vol) item.v = vol.n;
       if (barMark) { item.bar = barMark.at; item.bx = +barMark.x.toFixed(2); barMark = null; }
@@ -1796,18 +1847,141 @@ function omrGuessBar(pages) {
    ================================================================ */
 // Which part each staff belongs to. The staves above the piano are parts from the top down, and the piano's two staves
 // are the last two parts. A system that leaves a staff out (the voice while the piano plays alone) is matched by clef.
+// Recognise vocal layouts without treating every string quartet as a choir.
+const SATB_NAMES = ['Soprano','Alto','Tenor','Bass'];
+function omrVocalLabel(st, texts) {
+  const p=st.p;
+  const margin=texts.filter(t=>t.x<st.left-0.4*p && t.x>st.left-24*p &&
+    t.y>st.top-0.5*p && t.y<st.bot+1.2*p && /^[A-Za-zÀ-ɏ .0-9]+$/.test(t.str));
+  const heading=texts.filter(t=>t.x>=st.musicStart-2*p && t.x<st.musicStart+14*p &&
+    t.y<st.top && t.y>st.top-2*p && t.size<3.5*p);
+  for (const line of [margin,heading]) {
+    const label=line.sort((a,b)=>a.x-b.x).map(t=>t.str.trim()).join(' ').replace(/\s+/g,' ').trim();
+    const key=label.toLowerCase().replace(/[.\s]/g,'');
+    const names={s:'Soprano',sop:'Soprano',soprano:'Soprano',sopran:'Soprano',cantus:'Soprano',
+      a:'Alto',alto:'Alto',alt:'Alto',altus:'Alto',t:'Tenor',ten:'Tenor',tenor:'Tenor',
+      b:'Bass',bass:'Bass',bassus:'Bass',basso:'Bass',baritone:'Baritone',sa:'S / A',tb:'T / B'};
+    if (Object.hasOwn(names,key) && (key.length>1 || line===margin)) return names[key];
+    if (/^(sopran[o]?|alto|tenor|bass|baritone|mezzo|voice|choir)\b/i.test(label)) return label.slice(0,32);
+  }
+  return null;
+}
+
+function omrIsChoral(page, texts) {
+  let sung=0;
+  for (const st of page.staves) {
+    if (st.sysSize<2) continue;
+    if (st.clefType==='treble8' || omrVocalLabel(st,texts)) return true;
+    const syllables=texts.filter(t=>t.y>st.bot+0.7*st.p && t.y<st.bot+5*st.p &&
+      t.x>st.musicStart-st.p && t.size<3.5*st.p && /[a-zÀ-ɏ]{2}/i.test(t.str));
+    if (syllables.length>=3 && ++sung>=2) return true;
+  }
+  return false;
+}
+
+function omrChoirLayout(page, mode) {
+  page.choir=true;
+  page.poly=true;
+  const groups=new Map();
+  for (const s of page.staves) {
+    s.poly=true;
+    s.vocalLabel=omrVocalLabel(s,page.texts || []);
+    if (!groups.has(s.sys)) groups.set(s.sys,[]);
+    groups.get(s.sys).push(s);
+  }
+  for (const g of groups.values()) {
+    const n=g.length;
+    if (mode==='satb' || mode==='choir' || mode==='shared') g.forEach(s=>s.kb=null);
+    if ((mode==='piano' || mode==='satbp' || mode==='sharedp') && n>=2) {
+      g.forEach((s,i)=>s.kb=i===n-2?'U':i===n-1?'L':null);
+    }
+    if (mode==='auto') {
+      for (let i=0;i<n-1;i++) if (g[i].kb==='U' && (g[i].vocalLabel || g[i+1].vocalLabel)) {
+        g[i].kb=g[i+1].kb=null;
+      }
+    }
+    const voices=g.filter(s=>!s.kb);
+    const explicit=mode==='satb' || mode==='satbp';
+    if (voices.length===4 && (explicit || (mode==='auto' && voices[2].clefType==='treble8' &&
+        voices[0].clefType==='treble' && voices[1].clefType==='treble' &&
+        voices[3].clefType==='bass' && !voices.some((s,i)=>s.vocalLabel && s.vocalLabel!==SATB_NAMES[i])))) {
+      voices.forEach((s,i)=>s.vocalLabel=SATB_NAMES[i]);
+    }
+    for (const s of voices) {
+      if (s.vocalLabel==='Tenor' && s.clefType==='treble') s.clefType='treble8';
+    }
+  }
+}
+
+
+// A short choral score prints S/A and T/B on two staves. Prefer stem
+// directions when both lines have independent rhythms. On a single stem
+// the high note belongs to the upper line. A single pitch is a unison.
+function omrSeparateVoices(part) {
+  const bars=items=>{
+    const out=[];
+    for(const it of items||[]){
+      if(!out.length || it.bar!=null)out.push([]);
+      out[out.length-1].push(it);
+    }
+    return out;
+  };
+  const upper=[],lower=[],second=bars(part.v2);
+  bars(part.items).forEach((a,i)=>{
+    const b=second[i];
+    const copy=it=>{const x=JSON.parse(JSON.stringify(it));delete x.up;delete x.hid;return x;};
+    if(b?.some(it=>it.m!=null)){
+      const low=b.map(copy);
+      for(const key of ['bar','bx','rs','sec','cl'])if(a[0][key]!=null)low[0][key]=copy(a[0])[key];
+      if(a.at(-1).re)low.at(-1).re=true;
+      let t=0;const syllables=new Map();
+      for(const it of a){if(it.ly)syllables.set(t,it.ly);t+=it.d;}
+      t=0;
+      for(const it of low){
+        if(it.m!=null && !it.ly && syllables.has(t))it.ly=syllables.get(t);
+        if(a[0].v)it.v=a[0].v;
+        t+=it.d;
+      }
+      upper.push(...a.map(copy));lower.push(...low);
+    }else for(const it of a){
+      const top=copy(it),bottom=copy(it);
+      if(it.ch?.length){
+        if(it.ink?.length>1){top.ink=it.ink.slice(0,1);bottom.ink=it.ink.slice(1);}
+        delete top.ch;
+        bottom.m=bottom.ch.shift();
+        if(!bottom.ch.length)delete bottom.ch;
+        for(const x of [top,bottom])if(x.tn)x.tn=x.tn.filter(m=>m===x.m||x.ch?.includes(m));
+      }
+      upper.push(top);lower.push(bottom);
+    }
+  });
+  return [{items:upper,v2:null},{items:lower,v2:null}];
+}
+
+
 function omrPolyPlan(pages) {
   const systems = [];
   pages.forEach(pg => { if (!pg) return; const by = {}; pg.staves.forEach(s => (by[s.sys] = by[s.sys] || []).push(s)); Object.keys(by).sort((a, b) => a - b).forEach(k => systems.push(by[k])); });
-  let ref = [], hasKb = false;
+  let ref = [], labels = [], hasKb = false;
   systems.forEach(g => { if (g.some(s => s.kb)) hasKb = true; });
   // (the line-up of the staves above the piano comes from the systems that have the piano; a cut-off system does not count)
-  systems.forEach(g => { if (hasKb && !g.some(s => s.kb)) return; const v = g.filter(s => !s.kb); if (v.length > ref.length) ref = v.map(s => s.clefType); });
+  systems.forEach(g => { if (hasKb && !g.some(s => s.kb)) return; const v = g.filter(s => !s.kb); if (v.length > ref.length) {ref = v.map(s => s.clefType); labels = v.map(s=>s.vocalLabel);} });
   systems.forEach(g => {
+    // A broken brace must not collapse the bass and left hand into one part.
+    if (hasKb && !g.some(s=>s.kb) && g.length===ref.length+2) {
+      g[g.length-2].kb='U'; g[g.length-1].kb='L';
+    }
     const v = g.filter(s => !s.kb); let last = -1;
     v.forEach((s, j) => {
       let k = j;
-      if (v.length < ref.length) { k = -1; for (let q = last + 1; q < ref.length; q++) if (ref[q] === s.clefType) { k = q; break; } if (k < 0) k = Math.min(ref.length - 1, last + 1); }
+      if (v.length < ref.length) {
+        const limit=ref.length-v.length+j;
+        k=s.vocalLabel ? labels.indexOf(s.vocalLabel,last+1) : -1;
+        if (k<0 || k>limit) {
+          k=last+1;
+          for (let q=last+1;q<=limit;q++) if (ref[q]===s.clefType) {k=q;break;}
+        }
+      }
       s.part = k; last = k;
     });
     g.forEach(s => { if (s.kb) s.part = ref.length + (s.kb === 'U' ? 0 : 1); });
@@ -1818,6 +1992,15 @@ function omrPolyPlan(pages) {
   plan.forEach((pl, k) => {   // the clef each part is mostly printed in
     const cnt = {}; systems.forEach(g => g.forEach(s => { if (s.part === k && s.clefType) cnt[s.clefType] = (cnt[s.clefType] || 0) + 1; }));
     const best = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0]; if (best) pl.clef = best;
+  });
+  if (pages.some(pg=>pg?.choir)) plan.forEach((pl,k)=>{
+    if (pl.kb) return;
+    const line=systems.flat().filter(s=>s.part===k);
+    const printed=line.find(s=>s.vocalLabel)?.vocalLabel;
+    if (printed==='Tenor' || pl.clef==='treble8') {
+      for (const s of line) if (s.clefType==='treble') s.clefType='treble8';
+      if (pl.clef==='treble') pl.clef='treble8';
+    }
   });
   return plan;
 }
@@ -1903,6 +2086,53 @@ function omrTimeBar(staffEvs, cap, p, short, sureCap) {
 }
 
 // The bars of each system of a page, every one timed (omrTimeBar). The bar lines are those most staves show.
+// Mid-system meter changes can be missed when the time signature is
+// treated as a note. Require agreement in multiple independent voices
+// over consecutive measures. Ignore bar rests, chords and divisi.
+function omrChoralMeter(systems) {
+  const rows=[];
+  for (const sy of systems) for (const bar of sy.bars) {
+    const votes=new Map();
+    const voices=bar.evs.filter((es,i)=>!sy.grp[i].kb);
+    for (const es of voices) {
+      if (!es.some(e=>e.kind==='note') || es.some((e,i)=>e.whole || (i && e.x-es[i-1].x < 0.75*sy.p))) continue;
+      const d=es.reduce((n,e)=>n+e.d,0);
+      if (d===48 || d===64) votes.set(d,(votes.get(d)||0)+1);
+    }
+    const winner=[...votes].find(([d,n])=>n>=2 && n>voices.length/2);
+    rows.push({bar,sy,d:winner?.[0]});
+  }
+  for (let i=0;i<rows.length;) {
+    const {d,sy}=rows[i];
+    if (!d || (sy.cap!==48 && sy.cap!==64) || d===sy.cap ||
+        sy.grp.some(s=>s.pieceTs && s.pieceTs[1]!==4)) {i++;continue;}
+    let j=i+1;
+    while (j<rows.length && rows[j].d===d && rows[j].sy.cap===sy.cap &&
+           (rows[j].sy===rows[j-1].sy || !rows[j].sy.grp.some(s=>s.forceSec))) j++;
+    if (j-i>=3) {
+      // A large coincident glyph before the first beat can be the new
+      // signature. Discard it only if every line then fits the new meter.
+      const prev=rows[i-1];
+      if (prev && prev.sy===sy && prev.bar.bad) {
+        const clean=prev.bar.evs.map(es=>es.slice());
+        const marks=clean.filter(es=>es[0]?.kind==='note' && es[0].d===64 && es.length>1).map(es=>es[0]);
+        if (marks.length>=2 && Math.max(...marks.map(e=>e.x))-Math.min(...marks.map(e=>e.x))<sy.p) {
+          clean.forEach(es=>{if(marks.includes(es[0]))es.shift();});
+          if (clean.every(es=>es.length===0 || (es.length===1 && es[0].whole) || es.reduce((a,e)=>a+e.d,0)===d)) {
+            prev.bar.evs=clean;i--;
+          }
+        }
+      }
+      for (let k=i;k<j;k++) {
+        const {bar,sy}=rows[k],r=omrTimeBar(bar.evs,d,sy.p,false,true);
+        bar.L=r.L;bar.bad=r.bad;bar.meter=[d/16,4];
+      }
+    }
+    i=j;
+  }
+}
+
+
 function omrPolySystems(page, barT) {
   const by = {}, out = [];
   page.staves.forEach(s => (by[s.sys] = by[s.sys] || []).push(s));
@@ -1926,6 +2156,7 @@ function omrPolySystems(page, barT) {
     }
     out.push({ sys: +k, grp, p, barX, bars, cap });
   }
+  if (page.choir) omrChoralMeter(out);
   return out;
 }
 
@@ -1939,6 +2170,10 @@ function omrLyrics(page) {
   if (page._ly || !page.texts || !page.texts.length) return; page._ly = true;
   // loud and soft marks printed as text: over the staff for a voice, under it for the piano's upper staff
   page.texts.filter(t => OMR_DYNW.test(t.str.trim())).forEach(t => {
+    // A qualified dynamic such as "2nd time pp" is one direction. Don't
+    // turn it into an unconditional volume change on the first pass.
+    if (page.texts.some(q=>/\b(time|volta)\b/i.test(q.str) &&
+        Math.abs(q.y-t.y)<.5*t.size && t.x>=q.x && t.x-q.x-q.width<1.5*t.size)) return;
     let best = null, bd = 1e9;
     page.staves.forEach((st, si) => {
       if (!st.pe || !st.pe.length || t.x < st.musicStart - 3 * st.p || t.x > st.right) return;
@@ -1955,7 +2190,7 @@ function omrLyrics(page) {
   });
   // words printed over the top staff of a system or over the piano (Andante, rit., = 95): kept with the note they stand over
   page.staves.forEach((st, si) => {
-    if (!st.pe || !st.pe.length || !(st.pos === 0 || st.kb === 'U')) return;
+    if (!st.pe || !st.pe.length || !(st.pos === 0 || st.kb === 'U' || page.choir && !st.kb)) return;
     const p = st.p, prev = si > 0 ? page.staves[si - 1] : null, top0 = st.pos === 0;
     const ya = Math.max(st.top - (top0 ? 7 : 3) * p, prev ? prev.bot + (top0 ? 3 : 0.5) * p : 0), yb = st.top - 0.7 * p;
     const all = page.texts.filter(t => /[A-Za-zÀ-ɏ]{2,}/.test(t.str)).map(t => t.size).sort((a, b) => a - b), med = all.length ? all[all.length >> 1] : 0;
@@ -1968,6 +2203,13 @@ function omrLyrics(page) {
       for (const r of runs) {
         let s = r.s.replace(/\s+/g, ' ').trim(); if (!s || s.length > 40 || (by && by.includes(s)) || (title && title.includes(s))) continue;
         { const mm = /^[a-zA-Z]?\s*=\s*(\d+)$/.exec(s); if (mm) s = '\u2669 = ' + mm[1]; }
+        if (/\b(time|volta)\b/i.test(s)) {
+          const end=r.ts.at(-1);
+          const dynamic=page.texts.find(q=>OMR_DYNW.test(q.str.trim()) &&
+            Math.abs(q.y-end.y)<.5*p && q.x>=end.x && q.x-end.x-end.width<1.5*end.size);
+          if (dynamic) s+=' '+dynamic.str.trim();
+        }
+        if (!top0 && !st.kb && !/\b(time|volta|rit|rall|cresc|dim|solo|tutti|dolce|unison|divisi|legato)\b/i.test(s)) continue;
         if (!top0 && l.w.length > 3) continue;                          // (a line of the words sung by the voice above)
         let e = st.pe.find(q => q.x >= r.x - 2.5 * p) || st.pe[0];
         if (r.x < st.pe[0].x) e = st.pe[0];
@@ -1979,23 +2221,26 @@ function omrLyrics(page) {
   // the name printed in front of a staff
   page.staves.forEach(st => {
     const w = page.texts.filter(t => t.x < st.left - 0.5 * st.p && t.x > st.left - 22 * st.p && t.y > st.top - 0.5 * st.p && t.y < st.bot + 1.2 * st.p && /[A-Za-zÀ-ɏ]{2,}/.test(t.str)).sort((a, b) => a.x - b.x);
-    if (w.length) st.label = w.map(t => t.str.trim()).join(' ').replace(/\s+/g, ' ').replace(/\.$/, '').slice(0, 24);
+    if (st.vocalLabel) st.label=st.vocalLabel;
+    else if (w.length) st.label = w.map(t => t.str.trim()).join(' ').replace(/\s+/g, ' ').replace(/\.$/, '').slice(0, 24);
   });
   page.staves.forEach((st, si) => {
     if (!st.pe || !st.pe.length || st.kb === 'L') return;   // (under the piano's lower staff stand footers and pedal marks, not words to sing)
     const p = st.p, next = page.staves[si + 1], ya = st.bot + 0.8 * p, yb = next && next.top > st.bot ? Math.min(st.bot + 13 * p, next.top - 0.4 * p) : st.bot + 13 * p;   // (room for three or four verses)
-    const notes = st.pe.filter(e => e.kind === 'note'); if (!notes.length) return;
-    const words = page.texts.filter(t => t.y > ya && t.y < yb && t.x > st.musicStart - 2 * p && t.size >= 1.1 * p && t.size <= 3.6 * p && /[A-Za-zÀ-ɏ&]/.test(t.str) && !t.mark && !OMR_DYNW.test(t.str.trim())).sort((a, b) => a.y - b.y || a.x - b.x);
+    const notes = st.pe.filter(e => e.kind === 'note').sort((a,b)=>a.x-b.x); if (!notes.length) return;
+    const words = page.texts.filter(t => !(page.choir && st.kb) && t.y > ya && t.y < yb && t.x > st.musicStart - 2 * p && t.size >= 1.1 * p && t.size <= 3.6 * p && /[A-Za-zÀ-ɏ&]/.test(t.str) && !t.mark && !OMR_DYNW.test(t.str.trim())).sort((a, b) => a.y - b.y || a.x - b.x);
     if (words.length < 2) return;
     const dashes = page.texts.filter(t => t.y > ya && t.y < yb && /^[-–]+$/.test(t.str));
     const lines = []; words.forEach(t => { const l = lines.find(q => Math.abs(q.y - t.y) < 0.6 * p); if (l) l.w.push(t); else lines.push({ y: t.y, w: [t] }); });
     if (lines.some(l => l.w.length >= 3)) for (let i = lines.length - 1; i >= 0; i--) if (lines[i].w.length === 1) lines.splice(i, 1);
     lines.forEach((l, li) => l.w.forEach(t => {
-      const cx = t.x + 0.22 * t.size * t.str.length; let best = null, bd = 2.8 * p;
+      const cx = t.x + (t.width ? t.width / 2 : 0.22 * t.size * t.str.length); let best = null, bd = 2.8 * p;
       for (const e of notes) { const dd = Math.abs(e.x - cx); if (dd < bd) { bd = dd; best = e; } }
       if (!best) return;
+      // With two stems at one syllable, keep the word on the editable upper line.
+      best=notes.find(e=>e.up===true && Math.abs(e.x-best.x)<0.65*p) || best;
       const dash = dashes.some(d => Math.abs(d.y - t.y) < 0.6 * p && d.x > t.x && d.x - t.x < 0.5 * t.size * t.str.length + 3 * p);
-      best.ly = best.ly || []; best.ly[li] = (best.ly[li] ? best.ly[li] + ' ' : '') + t.str + (dash ? '-' : '');
+      best.ly = best.ly || []; best.ly[li] = (best.ly[li] ? best.ly[li] + ' ' : '') + t.str + (dash && !t.str.endsWith('-') ? '-' : '');
     }));
   });
 }
@@ -2004,10 +2249,14 @@ function omrPolyItems(pages, plan, clef, fifthsOverride, barT) {
   pages.forEach(omrLyrics);
   const parts = plan.map(() => ({ items: [], v2: [], two: false, tied: {} }));
   const R12 = x => Math.round(x * 12) / 12;
+  let previousMeter=null;
   let nBars = 0, nBad = 0; const badList = [];
   for (const page of pages) for (const sy of omrPolySystems(page, barT)) {
     const top = sy.grp[0], secSrc = sy.grp.find(s => s.sec);
     sy.bars.forEach((bar, bi) => {
+      const meter=bar.meter || sy.grp.find(s=>s.pieceTs)?.pieceTs || (sy.cap===64?[4,4]:sy.cap===48?[3,4]:null);
+      const change=previousMeter && meter && meter.join('/')!==previousMeter.join('/');
+      previousMeter=meter;
       nBars++; if (bar.bad) { nBad++; badList.push(nBars - 1); }
       const mid = (bar.x0 + bar.x1) / 2, vol = (top.voltas || []).find(v => mid >= v.x0 && mid <= v.x1), L = bar.L;
       parts.forEach((P, pi) => {
@@ -2018,7 +2267,7 @@ function omrPolyItems(pages, plan, clef, fifthsOverride, barT) {
           const keyOff = omrKeyOff(fifthsOverride != null ? fifthsOverride : st.keyFinal != null ? st.keyFinal : st.fifths);
           for (const e of evs) {
             if (e.kind !== 'note') continue;
-            e.ms = []; e.tnm = []; e.sp = {};
+            e.ms = []; e.tnm = []; e.sp = {}; e.ink=omrPositions(e);
             for (const h of e.notes) {
               let tD = topDia; for (const c of (st.clefCh || [])) if (c.x < e.x && OMR_TOPDIA[c.t]) tD = OMR_TOPDIA[c.t];
               const dia = tD - h.step, letter = OMR_LET[((dia % 7) + 7) % 7], oct = Math.floor(dia / 7);
@@ -2043,7 +2292,7 @@ function omrPolyItems(pages, plan, clef, fifthsOverride, barT) {
           if (V[w].some(o => over(o, e))) {
             if (e.kind !== 'note') continue;
             const same = V[0].concat(V[1]).find(o => o.kind === 'note' && Math.abs(o.t - e.t) < 0.01);   // no room in either voice: part of the chord that starts with it
-            if (same) { e.ms.forEach(m => { if (!same.ms.includes(m)) same.ms.push(m); }); e.tnm.forEach(m => { if (!same.tnm.includes(m)) same.tnm.push(m); }); Object.assign(same.sp, e.sp); }
+            if (same) { same.ink.push(...e.ink);same.ink.sort((a,b)=>a[1]-b[1]); e.ms.forEach(m => { if (!same.ms.includes(m)) same.ms.push(m); }); e.tnm.forEach(m => { if (!same.tnm.includes(m)) same.tnm.push(m); }); Object.assign(same.sp, e.sp); }
             continue;
           }
           V[w].push(e);
@@ -2068,6 +2317,10 @@ function omrPolyItems(pages, plan, clef, fifthsOverride, barT) {
               if (e.dyn) it.dyn = e.dyn;
               if (e.ly) it.ly = Array.from(e.ly, x => x || '').join('\n').replace(/\n+$/, '');   // (a verse with no syllable here keeps its row)
               if (e.tx && !vi) it.tx = e.tx;
+              if(st?.clefCh?.length){
+                const active=st.clefCh.filter(cc=>cc.x<e.x).at(-1)?.t||st.clefType;
+                if(active==='bass'||active==='treble')it.inlineClef=active;
+              }
               if (e.hs && !vi) it.hs = e.hs;
               if (e.he && !vi) it.he = 1;
               if (e.gr) it.gr = e.gr;
@@ -2075,13 +2328,15 @@ function omrPolyItems(pages, plan, clef, fifthsOverride, barT) {
               if (e.se) it.se = e.se;
               out.push(it);
             }
+            out[out.length-1].ink = e.ink || omrPositions(e);
             c = R12(e.t + d);
           }
           if (c < L - 0.01) out.push(Object.assign({ m: null, d: R12(L - c) }, (hidGap && list.length) || vi === 1 ? { hid: true } : {}));
         });
         const f0 = P.items[first[0]], l0 = P.items[P.items.length - 1], g0 = P.v2[first[1]];
         f0.bar = g0.bar = page.no + '.' + sy.sys; f0.bx = g0.bx = bar.b > 0 ? +(bar.x0 / sy.p).toFixed(2) : 0;
-        if (st) { let ct = st.clefType || (st.kb === 'L' ? 'bass' : st.kb === 'U' ? 'treble' : null); for (const cc of (st.clefCh || [])) if (cc.x < mid) ct = cc.t; if (ct) f0.cl = ct; }   // the clef most of this bar is in
+        if (st) { let ct = st.clefType || (st.kb === 'L' ? 'bass' : st.kb === 'U' ? 'treble' : null); for (const cc of (st.clefCh || [])) if (cc.x < (evs[0]?.x??mid)) ct = cc.t; if (ct) f0.cl = ct; }   // clef at the first event; changes inside the bar stay with the notes
+        if (change && !(bi===0 && secSrc)) f0.sec={ts:meter,change:true};
         if (bar.rs) f0.rs = true;
         if (bar.re) l0.re = true;
         if (vol) for (let q = first[0]; q < P.items.length; q++) P.items[q].v = vol.n;
