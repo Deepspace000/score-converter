@@ -43,10 +43,20 @@ function playerPages(pages){
     const page=document.createElement('div'),img=new Image();
     page.className='page';page.style.aspectRatio=Number(W)+'/'+Number(H);
     img.alt='Score page '+(j+1);img.loading='lazy';img.src=image;
-    const svg=document.createElementNS(SVGNS,'svg');
-    svg.setAttribute('viewBox',[0,0,Number(W),Number(H)].join(' '));
-    page.append(img,svg);root.append(page);
-    return {svg,lines};
+    page.append(img);root.append(page);
+    // Follow a complete system, just as in the converter. Centring on
+    // the first singer alone can leave the bass below the viewport.
+    return lines.map((line,i)=>{
+      const prev=lines[i-1],next=lines[i+1];
+      const top=Math.max(line.top-4*line.p,prev?(prev.bot+line.top)/2:0);
+      const bottom=Math.min(line.bot+4*line.p,next?(line.bot+next.top)/2:H);
+      const svg=document.createElementNS(SVGNS,'svg');
+      svg.setAttribute('viewBox',[0,top,Number(W),bottom-top].join(' '));
+      svg.setAttribute('preserveAspectRatio','none');
+      svg.style.top=100*top/H+'%';svg.style.height=100*(bottom-top)/H+'%';
+      page.append(svg);
+      return {...line,svg};
+    });
   });
   sc.parts.forEach((part,pi)=>{
     [part.items,part.v2||[]].forEach((items,v)=>{
@@ -54,7 +64,7 @@ function playerPages(pages){
       items.forEach((it,i)=>{
         const page=targets[it.sheet];
         if(!page)return;
-        if(it.bar!=null)line=page.lines.find(l=>l.sys===Number(String(it.bar).split('.')[1]));
+        if(it.bar!=null)line=page.find(l=>l.sys===Number(String(it.bar).split('.')[1]));
         if(!line||it.m==null||!Array.isArray(it.ink))return;
         for(const pt of it.ink){
           if(!Array.isArray(pt)||pt.length!==2||!pt.every(Number.isFinite))continue;
@@ -62,7 +72,7 @@ function playerPages(pages){
           n.dataset.note=[pi,v,i].join('-');
           for(const [k,x] of Object.entries({cx:pt[0],cy:pt[1],rx:line.p,ry:line.p*.82}))
             n.setAttribute(k,x);
-          page.svg.append(n);
+          line.svg.append(n);
         }
       });
     });

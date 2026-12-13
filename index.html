@@ -330,11 +330,11 @@ body.bmpick #recscore,body.bmpick #recscore *{cursor:url("data:image/svg+xml,%3C
   <footer><span id="scanDetail" role="status"></span><button id="scanStop">Stop</button></footer>
 </dialog>
 <script src="vexflow.js"></script>
-<script src="omr.js?v=3.6"></script>
+<script src="omr.js?v=3.7"></script>
 <script src="tempo.js?v=5.25"></script>
 <script src="import.js?v=5.25"></script>
 <script src="paper.js?v=5.25"></script>
-<script src="player.js?v=5.25"></script>
+<script src="player.js?v=5.26"></script>
 <script>
 const {Renderer,Stave,StaveNote,Voice,Formatter,Accidental,Dot,Beam,StaveTie,Barline,Volta,GhostNote,StaveConnector,Tuplet,Fraction,Articulation,Curve,GraceNote,GraceNoteGroup,Glyph} = Vex.Flow;
 // (parts of the page that are not there answer with a stand-in, so nothing depends on them)
@@ -342,7 +342,7 @@ const NOEL={},NODEF={mode:'explore',clef:'treble',acc:'all',frets:'7',placeSel:'
 const $=id=>document.getElementById(id)||NOEL[id]||(NOEL[id]=Object.assign(document.createElement('input'),{value:NODEF[id]||'',checked:id==='snd'||id==='lbl'}));
 const adviceStart=()=>{},adviceStop=()=>{};
 const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const APP_VERSION='5.25';
+const APP_VERSION='5.26';
 $('ver').textContent='v'+APP_VERSION;
 // iPads keep old copies of web pages for a while: if a newer version is online, load it (once per version)
 (async()=>{try{
@@ -1871,7 +1871,7 @@ function playScore(){
   const go=sc.bmGo;sc.bmGo=null;
   const L=go!=null?null:loopRange(),from=L?L.t0:go!=null?go.t0:startTick();
   const tl=buildTimeline(from),t0=c.currentTime+0.15;
-  let per=60/sc.bpm/TPQ,finish;
+  let per=60/sc.bpm/TPQ;
   if(L||(go&&go.t1!=null)){const len=L?L.t1-L.t0:go.t1-go.t0;tl.ev=tl.ev.filter(e=>e.at<len-0.01);tl.ev.forEach(e=>{if(e.at+e.d>len)e.d=len-e.at;});tl.total=len;}
   const cb=+$('cntSel').value||0,CB=countBeats(),cT=cb*CB.n*CB.len;
   if(cT){tl.ev.forEach(e=>{e.at+=cT;});const cl=[];for(let i=0;i<cb*CB.n;i++)cl.push({click:i%CB.n===0?2:1,at:i*CB.len,x:true});tl.ev=cl.concat(tl.ev);tl.total+=cT;}
@@ -1880,22 +1880,17 @@ function playScore(){
   // Keep the notes already queued by Web Audio. Pivot the clock at the
   // scheduling horizon so the next attacks and highlights stay together.
   const lookahead=0.45;
-  const endTimer=()=>{
-    if(playing.round)return;
-    clearTimeout(finish);
-    finish=setTimeout(stopPlay,(playing.t0+tl.total*per-c.currentTime)*1000+500);
-    playing.timers.push(finish);
-  };
   playing.retime=bpm=>{
     const p=playing,now=c.currentTime;
     const pivot=Math.min(p.t0+tl.total*per,Math.max(now,p.queuedUntil));
     const tick=(pivot-p.t0)/per;
     per=60/bpm/TPQ;
     p.t0=pivot-tick*per;
-    endTimer();
   };
   // notes are set up a little ahead of time, a few at a time, so a long piece starts at once (and the iPad copes)
   const pump=()=>{const p=playing;if(!p)return;const now=ac.currentTime;
+    // Browser audio can pause while wall-clock timers keep running.
+    if(!p.round && now>=p.t0+p.total*per+0.5){stopPlay();return;}
     p.queuedUntil=now+lookahead;
     for(;;){
       if(p.k>=p.ev.length){if(p.round&&p.ev.length){p.t0+=p.total*per;p.k=0;}else break;}   // (a loop starts again, count-in and all)
@@ -1906,7 +1901,7 @@ function playScore(){
       if(!e.x||e.second)paper.schedule(p,e,at,per);
       if(!e.x)p.timers.push(setTimeout(()=>{if(playing!==p)return;p.now[e.pi]=e.m;if(e.m!=null)p.beat[e.pi]++;lightPlaying(e.pi,e.i);paintPlaySoon();},Math.max(0,(at-ac.currentTime)*1000)));
     }};
-  pump();playing.loop=setInterval(pump,100);endTimer();
+  pump();playing.loop=setInterval(pump,100);
   $('playBtn').textContent='■ Stop';followUI();
   const n=sc.parts.filter(audible).length;
   if(L){stat(`Looping bar${L.a===L.b?' '+L.a:'s '+L.a+' to '+L.b}${cb?', with '+cb+' bar'+(cb>1?'s':'')+' of clicks before each time round':''}. Press Stop to end.`);return;}
@@ -2157,7 +2152,8 @@ function pageSummary(sp){
   const fixed=pg.staves.filter(s=>s.keyFinal!=null&&s.keyFinal!==s.fifths).length,fromNotes=pg.staves.some(s=>s.keyFromNotes);
   return `${pg.staves.length} staves, ${notes} notes, ${rests} rests. Key signature: ${[...new Set(keys)].map(kdesc).join(', then ')}.`+
     (fixed?` ${fixed} staff${fixed>1?'s were':' was'} misread and corrected from the rest of the piece${fromNotes?' and its accidentals':''}.`:'')+
-    (ex?` Bars hold ${ex/16} crotchets`+(bad?`; ${bad} bars don't add up (shaded red), check those.`:'.'):'');
+    (pg.poly && pg.unbarred?' Lines without internal barlines are timed from the notes and rests.':
+    ex?` Bars hold ${ex/16} crotchets`+(bad?`; ${bad} bars don't add up (shaded red), check those.`:'.'):'');
 }
 async function showScanPage(i){
   scan.cur=Math.max(0,Math.min(scan.n-1,i));
@@ -2309,7 +2305,9 @@ function addScannedPoly(all,pages,override){
   buildParts();drawRecording();buildFrom();
   const count=p=>p.items.concat(p.v2||[]).reduce((a,x)=>a+(x.m!=null?1+(x.ch?x.ch.length:0):0),0);
   stat(`Read ${sc.parts.length} parts from ${scan.name}: ${sc.parts.map(p=>`${p.name} (${count(p)} notes)`).join(', ')}.`+
-    (res.bad?` ${res.bad} of ${res.bars} bars did not add up (shaded red on the page): check those.`:` All ${res.bars} bars add up.`));
+    (res.unbarred?` Kept ${res.unbarred} full ${res.unbarred===1?'line':'lines'} without internal barlines.`+
+      (res.bad?` Check ${res.bad} timing ${res.bad===1?'warning':'warnings'} in red.`:''):
+    res.bad?` ${res.bad} of ${res.bars} bars did not add up (shaded red on the page): check those.`:` All ${res.bars} bars add up.`));
   $('scoreBox').scrollTop=0;
 }
 function addScannedPart(list,override,barT){

@@ -42,6 +42,30 @@ const target = path.resolve(process.argv[3] || path.join(__dirname, '../index.ht
       assert(!/failed/.test(await p.innerText('#recstat')));
     };
     const check = async (fn) => assert(await p.evaluate(fn), fn.toString());
+    await check(() => {
+      // An unbarred choir line can end on a partial measure. The closing
+      // rule must not cause the rest of the line to be fitted into 4/4.
+      const staff = (ds, barX = []) => {
+        let t = 0;
+        const pe = ds.map(d => {
+          const e = { x: 10+t, d, kind: t===64?'rest':'note' };
+          t += d;
+          return e;
+        });
+        return { sys:0, p:4, barX, barRep:[], musicStart:0, right:370, pieceTs:[4,4], pe };
+      };
+      const line = Array(22).fill(16);
+      const read = staves => omrPolySystems({choir:true,staves},64)[0].bars;
+      const staves = [staff(line,[370]),staff([8,8,...line.slice(1)],[370]),staff(line),staff(line)];
+      const [bar] = read(staves);
+      const [second] = read(staves);
+      const [uneven] = read([staff(line),staff(line),staff([...line,16])]);
+      const regular = read([staff(line.slice(0,8),[70]),staff(line.slice(0,8),[70])]);
+      return bar.unbarred && !bar.bad && bar.L===352 && second.L===352 &&
+        bar.evs.every(es=>es.at(-1).t===336 && es.every(e=>e.pd===e.d)) &&
+        uneven.bad && uneven.L===368 && uneven.evs[2].at(-1).pd===16 &&
+        regular.length===2 && regular.every(b=>!b.unbarred && !b.bad && b.L===64);
+    });
     await check(() => sc.bpm === 96 && sc.tempo.estimated);
     await check(() => {
       const read = (mark) => parseXml(

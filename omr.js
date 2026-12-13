@@ -2010,7 +2010,7 @@ function omrPolyPlan(pages) {
 // A staff with one line of music, or a voice whose notes fill the bar, gives sure times by adding its notes up; the
 // other notes at those places take the same times. Between them, the next place comes when the shortest note that is
 // still sounding ends.
-function omrTimeBar(staffEvs, cap, p, short, sureCap) {
+function omrTimeBar(staffEvs, cap, p, short, sureCap, unbarred = false) {
   const cols = [], live = []; let multi = 0;
   staffEvs.forEach(evs => evs.forEach(e => {
     if (e.d0 == null) e.d0 = e.d; e.d = e.d0; e.tu = 0;   // (timed again from what was read)
@@ -2079,6 +2079,9 @@ function omrTimeBar(staffEvs, cap, p, short, sureCap) {
   let maxEnd = 0; live.forEach(e => { e.t = cols[e.col].t; if (e.t + e.d > maxEnd) maxEnd = e.t + e.d; });
   // a bar may be short at the start of a piece, at its end, and beside a repeat sign
   let L = multi ? multi * (cap || 64) : cap ? (short && maxEnd > 0 && maxEnd < cap ? maxEnd : cap) : (maxEnd || 64);
+  // Without an internal barline the duration is only an estimate. Keep
+  // outlying notes for review even when other voices end earlier.
+  if (unbarred && maxEnd > L) { L = maxEnd; bad = true; }
   live.forEach(e => { if (e.t >= L) { e.t = null; bad = true; } else e.pd = Math.min(e.d, L - e.t); });
   staffEvs.forEach(evs => evs.forEach(e => { if (e.whole) { e.t = 0; e.pd = L; } }));
   if (cap && live.length && Math.abs(maxEnd - L) > 0.01) bad = true;
@@ -2133,6 +2136,26 @@ function omrChoralMeter(systems) {
 }
 
 
+// In unbarred editions the time signature describes the pulse, not the
+// length of a printed system. Use independent lines, excluding divisi
+// and multimeasure rests. Read d0 because a preview may have fitted triplets.
+function omrSystemSpan(evs, cap, p) {
+  const lengths = [];
+  for (const es of evs) {
+    if (!es.some(e => e.kind === 'note') ||
+        es.some((e,i) => e.multi || (i && e.x - es[i-1].x < 0.75*p))) continue;
+    lengths.push(es.reduce((t,e) => t + (e.d0 ?? e.d), 0));
+  }
+  const long = lengths.filter(t => t >= 2*cap);
+  if (evs.length === 1 && evs[0].length >= 6 && long[0] >= 3*cap)
+    return { ticks: long[0], uncertain: true };
+  if (long.length < 2 || long.length <= lengths.length/2) return null;
+  const votes = new Map();
+  for (const t of long) votes.set(t, (votes.get(t) || 0) + 1);
+  const ticks = [...votes.keys()].sort((a,b) => votes.get(b)-votes.get(a) || b-a)[0];
+  return { ticks, uncertain: votes.get(ticks) !== lengths.length };
+}
+
 function omrPolySystems(page, barT) {
   const by = {}, out = [];
   page.staves.forEach(s => (by[s.sys] = by[s.sys] || []).push(s));
@@ -2151,8 +2174,13 @@ function omrPolySystems(page, barT) {
       if (!evs.some(a => a.length)) continue;
       const x0 = b > 0 ? barX[b - 1] : Math.min(...grp.map(s => s.musicStart)), x1 = b < barX.length ? barX[b] : Math.max(...grp.map(s => s.right));
       const short = (!bars.length && startsPiece) || (b < barX.length && rep[b].end) || (b > 0 && rep[b - 1].start) || (endsPiece && b >= barX.length - 1);
-      const r = omrTimeBar(evs, cap, p, short, !!tsS && !(tsS[1] === 8 && tsS[0] % 3 === 0));   // (no triplets guessed in 6/8, 9/8, 12/8)
-      bars.push({ b, x0, x1, evs, L: r.L, bad: r.bad, rs: b > 0 && rep[b - 1].start, re: b < barX.length && rep[b].end });
+      // A closing double bar (or opening rule) can still border an unbarred line.
+      const fullLine = cap && !bars.length && evs.every((es,i) => es.length === (grp[i].pe || []).length);
+      const span = fullLine && omrSystemSpan(evs, cap, p);
+      const r = span ? omrTimeBar(evs, span.ticks, p, false, false, true)
+        : omrTimeBar(evs, cap, p, short, !!tsS && !(tsS[1] === 8 && tsS[0] % 3 === 0));   // (no triplets guessed in 6/8, 9/8, 12/8)
+      if (span && span.uncertain) r.bad = true;
+      bars.push({ b, x0, x1, evs, L: r.L, bad: r.bad, unbarred: !!span, rs: b > 0 && rep[b - 1].start, re: b < barX.length && rep[b].end });
     }
     out.push({ sys: +k, grp, p, barX, bars, cap });
   }
@@ -2250,7 +2278,7 @@ function omrPolyItems(pages, plan, clef, fifthsOverride, barT) {
   const parts = plan.map(() => ({ items: [], v2: [], two: false, tied: {} }));
   const R12 = x => Math.round(x * 12) / 12;
   let previousMeter=null;
-  let nBars = 0, nBad = 0; const badList = [];
+  let nBars = 0, nBad = 0, unbarred = 0; const badList = [];
   for (const page of pages) for (const sy of omrPolySystems(page, barT)) {
     const top = sy.grp[0], secSrc = sy.grp.find(s => s.sec);
     sy.bars.forEach((bar, bi) => {
@@ -2258,6 +2286,7 @@ function omrPolyItems(pages, plan, clef, fifthsOverride, barT) {
       const change=previousMeter && meter && meter.join('/')!==previousMeter.join('/');
       previousMeter=meter;
       nBars++; if (bar.bad) { nBad++; badList.push(nBars - 1); }
+      if (bar.unbarred) unbarred++;
       const mid = (bar.x0 + bar.x1) / 2, vol = (top.voltas || []).find(v => mid >= v.x0 && mid <= v.x1), L = bar.L;
       parts.forEach((P, pi) => {
         const gi = sy.grp.findIndex(s => s.part === pi), st = gi >= 0 ? sy.grp[gi] : null;
@@ -2345,13 +2374,17 @@ function omrPolyItems(pages, plan, clef, fifthsOverride, barT) {
       });
     });
   }
-  return { parts: parts.map(P => ({ items: P.items, v2: P.two ? P.v2 : null })), bars: nBars, bad: nBad, badList };
+  return { parts: parts.map(P => ({ items: P.items, v2: P.two ? P.v2 : null })), bars: nBars, bad: nBad, badList, unbarred };
 }
 
 // Draws what was read on top of the page picture: ctx is scaled so that page pixels are used.
 function omrDrawOverlay(ctx, page, expectBar) {
   const polyBad = new Map();
-  if (page.poly) for (const sy of omrPolySystems(page, expectBar)) for (const s of sy.grp) polyBad.set(s, sy.bars.filter(b => b.bad));
+  if (page.poly) {
+    const systems = omrPolySystems(page, expectBar);
+    page.unbarred = systems.some(sy => sy.bars.some(b => b.unbarred));
+    for (const sy of systems) for (const s of sy.grp) polyBad.set(s, sy.bars.filter(b => b.bad));
+  }
   const COL = { 128: '#00838f', 64: '#1565c0', 32: '#2e7d32', 16: '#e65100', 8: '#8e24aa', 4: '#c62828' };
   const NAME = { 128: 'B', 64: 'S', 32: 'M', 16: 'C', 8: 'Q', 4: 'q' };
   ctx.lineWidth = Math.max(2, page.U * 0.12); ctx.textAlign = 'center';

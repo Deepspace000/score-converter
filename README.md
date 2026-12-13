@@ -2,6 +2,14 @@
 
 Open printed music and get a score you can play, change and save.
 
+## Scores without barlines in version 5.26
+
+Scan the original PDF again if an older scan stops early. Saved scores keep the notes recognised when they were created.
+
+When a long line has no internal barlines, the scanner compares the durations of the voices to estimate how much music the line contains. Check any timing warnings against **Original page**. The editable notation may show barlines and tied notes to fit the time signature. The original pages keep the printed layout.
+
+In exported players, **Follow** keeps the staves of a line together when they fit on screen. The converter now uses the audio clock to decide when playback has finished, including after a browser audio interruption.
+
 ## Offline rehearsal player and sound bank in version 5.25
 
 Choose a **Part** and pick its instrument in **Sound** on the main toolbar. Press **♫** to try it. For keyboard staves, **Both hands** changes the paired hand at the same time. Untick it to give each hand a different sound. Each of the 44 sounds runs locally using Web Audio synthesis. The bank includes pianos, harpsichords, Klavier, Clavinet, organ stops, classical guitar, harps, choir, orchestral sections and electronic sounds.
