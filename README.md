@@ -2,6 +2,14 @@
 
 Open printed music and get a score you can play, change and save.
 
+## Offline rehearsal player and sound bank in version 5.25
+
+Choose a **Part** and pick its instrument in **Sound** on the main toolbar. Press **♫** to try it. For keyboard staves, **Both hands** changes the paired hand at the same time. Untick it to give each hand a different sound. Each of the 44 sounds runs locally using Web Audio synthesis. The bank includes pianos, harpsichords, Klavier, Clavinet, organ stops, classical guitar, harps, choir, orchestral sections and electronic sounds.
+
+Choose **Save → Export player HTML** to make one file you can open in a browser without the converter or an internet connection. The file contains every part, the full notation, any scanned page images and the current tempo, transposition, instruments and mix. Muted parts are included and can be heard by changing the mix. Check that the original pages and annotations are suitable to share.
+
+Open the downloaded HTML in a browser and press **Play**. Use **Parts** to adjust voices, volume or instruments. Select a note or drag the time slider to jump. **Follow** tracks the sounding notes. Scanned music includes an **Original pages** and **Notation** selector. The player is for rehearsal. Use **Save score** in the converter to keep an editable copy.
+
 ## Tempo and scan progress in version 5.24
 
 **Tempo** shows quarter notes per minute. The player reads MIDI tempo, MusicXML playback and metronome settings, and opening markings in the text layer of a PDF. It converts beat units, so a dotted quarter at 72 plays at 108 quarter notes per minute.
@@ -68,13 +76,14 @@ The reader handles scores with several staves, piano parts with chords and two v
 
 ## Local use and checks
 
-Open index.html with tempo.js, paper.js, import.js, omr.js, vexflow.js and lib in their original locations. The standalone HTML includes the same dependencies. Neither version needs a server.
+Open index.html with player.js, tempo.js, paper.js, import.js, omr.js, vexflow.js and lib in their original locations. The standalone HTML includes the same dependencies. Neither version needs a server.
 
 The browser test uses Chrome, Node and playwright-core. Extract the practice scores ZIP into a folder named examples. Run the following commands in a development checkout.
 
 ```sh
 npm install --no-save --no-package-lock playwright-core
 node tests/choral.cjs examples
+node tests/player.cjs index.html "examples/Root - There is Music in the Air.pdf" rehearsal.html
 ```
 
 The checks cover tempo recognition, live tempo adjustments, progress percentages, real audio output from the Web Audio graph, rehearsal controls, edits, score persistence, MIDI and MusicXML round trips, a narrow viewport, print styles and PDF recognition. The test compares the four scanned parts of [Caligaverunt](https://www.mutopiaproject.org/ftp/NaujalisJ/O7/naujalis-caligaverunt/) to that edition's MIDI and checks the vocal entrances after the piano introduction in [There's Music in the Air](https://www.mutopiaproject.org/ftp/RootGF/MusAirCh/). The test also removes a high piano note from the copy and checks that the visual comparison finds its position on the original. MusicXML examples come from [OpenScore Lieder](https://github.com/OpenScore/Lieder) and [music21](https://github.com/cuthbertLab/music21/blob/master/music21/corpus/bach/bwv269.mxl).
